@@ -11,6 +11,8 @@ import (
 	"strings"
 )
 
+const DefaultK3sDataDir = "/var/lib/rancher/k3s"
+
 type K3sSpec struct {
 	ReleaseURL  string            `yaml:"release_url" default:"https://github.com/k3s-io/k3s/releases"`
 	ScriptURL   string            `yaml:"script_url" default:"https://get.k3s.io"`
@@ -49,6 +51,13 @@ func NewK3sSpec() *K3sSpec {
 
 func (ks *K3sSpec) Dir() string {
 	return filepath.Join(config.DefaultBaseDir, "k3s")
+}
+
+func (ks *K3sSpec) DataDir() string {
+	if dataDir, ok := ks.GetArg("--data-dir"); ok && dataDir != "" {
+		return dataDir
+	}
+	return DefaultK3sDataDir
 }
 
 func (ks *K3sSpec) BaseURL() string {

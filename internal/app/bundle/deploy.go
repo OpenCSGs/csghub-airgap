@@ -33,6 +33,10 @@ func (s *Spec) Deploy() error {
 		}
 	}
 
+	if err := checkDeployDiskSpace(s, osi.MinDeployFreeBytes); err != nil {
+		return err
+	}
+
 	// Auto-disable nvdp (and the NVIDIA toolkit packages that feed it) when
 	// the host has no NVIDIA GPU. This keeps the default `deploy` behaviour
 	// safe on non-GPU clusters even though --skip nvdp now defaults to
@@ -166,6 +170,45 @@ func (s *Spec) Deploy() error {
 
 	log.Infof("Deploy finished in %s", time.Since(start))
 
+	return nil
+}
+
+// deployDataPaths returns the directories where k3s and Longhorn write their
+// data, so the disk check runs against the filesystems that actually grow.
+func deployDataPaths(s *Spec) []string {
+	var paths []string
+	if !s.SkipK3s {
+		paths = append(paths, s.K3s.DataDir())
+	}
+	if !s.SkipCharts {
+		for _, c := range s.Charts {
+			// Match on the bundle-level chart name, the same identity
+			// apply.go uses for --skip and --set.
+			if c.Name != "longhorn" || !c.Enabled {
+				continue
+			}
+			dataPath, _ := utils.GetNestedString(c.Values, "defaultSettings", "defaultDataPath")
+			if dataPath == "" {
+				dataPath = "/var/lib/longhorn"
+			}
+			paths = append(paths, dataPath)
+			break
+		}
+	}
+	return paths
+}
+
+// checkDeployDiskSpace verifies the filesystems that the deploy will write to
+// have enough free space. Dry-run is a pure preview, so it skips the check.
+func checkDeployDiskSpace(s *Spec, minFreeBytes uint64) error {
+	if config.DryRun {
+		return nil
+	}
+	for _, p := range deployDataPaths(s) {
+		if err := osi.CheckDiskSpace(p, minFreeBytes); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

@@ -15,8 +15,7 @@ import (
 )
 
 func Install(ks *spec.K3sSpec) error {
-	defaultDataDir, _ := ks.GetArg("--data-dir")
-	dataDir := utils.NVL(defaultDataDir, "/var/lib/rancher/k3s")
+	dataDir := ks.DataDir()
 
 	if config.DryRun {
 		helmOS := ks.TargetOS

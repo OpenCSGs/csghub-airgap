@@ -114,6 +114,9 @@ func ApplyOverrides(b *spec.BundleSpec, c *cli.Context) error {
 	domain := c.String("domain")
 
 	if data != "" {
+		if b.K3s.InstallArgs == nil {
+			b.K3s.InstallArgs = make(map[string]string)
+		}
 		b.K3s.InstallArgs["--data-dir"] = filepath.Join(data, "k3s")
 	}
 

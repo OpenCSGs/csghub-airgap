@@ -193,16 +193,20 @@ Root privileges are required.
 ### Execution Flow and Preflight
 
 1. **System check**: Must be Linux; the bundle architecture must match the target machine, otherwise the command fails immediately.
-2. **NVIDIA GPU detection**: If no NVIDIA GPU is present, the `nvdp` chart (and its package installation) is disabled automatically.
-3. **NVIDIA package installation**: Installed when `nvdp` is enabled and `--skip package` is not set.
-4. **Kernel parameters**: Write the required sysctl settings (skipped when `--skip k3s` is used with an external cluster).
-5. **K3s installation**: Install k3s (unless `--skip k3s`).
-6. **multipathd preflight**: If `multipathd` is running, prompt whether to stop and disable it (`--quiet` performs this automatically). Longhorn can conflict with multipath and cause PVC mounts to hang.
-7. **Per-chart deployment** (for each enabled chart):
+2. **Disk space check**: The filesystems that will hold the deploy data must each have at least 100 GiB free, otherwise the command fails immediately:
+   - The K3s data directory (`--data-dir`, which `--data` sets) and the Longhorn data directory (`defaultSettings.defaultDataPath`).
+   - If the target directory does not exist yet, the free space is measured on its nearest existing ancestor.
+   - The check is skipped in `--dry-run` mode. The root filesystem (for example `/var/lib/kubelet`, which holds emptyDir and volume data) is not gated, and neither is the data directory of an external cluster used with `--skip k3s`.
+3. **NVIDIA GPU detection**: If no NVIDIA GPU is present, the `nvdp` chart (and its package installation) is disabled automatically.
+4. **NVIDIA package installation**: Installed when `nvdp` is enabled and `--skip package` is not set.
+5. **Kernel parameters**: Write the required sysctl settings (skipped when `--skip k3s` is used with an external cluster).
+6. **K3s installation**: Install k3s (unless `--skip k3s`).
+7. **multipathd preflight**: If `multipathd` is running, prompt whether to stop and disable it (`--quiet` performs this automatically). Longhorn can conflict with multipath and cause PVC mounts to hang.
+8. **Per-chart deployment** (for each enabled chart):
    - Import the main images into containerd (unless `--skip image`).
    - For the `csghub` chart: import runtime images (unless `--skip runtime`; only images selected during packing are imported).
    - Install or upgrade the chart (unless `--skip charts`).
-8. **K3s configuration patch**: Apply domain and related settings (write `/etc/hosts` and patch the cluster CoreDNS). When k3s was not installed by this tool (`--skip k3s`, external cluster), the tool asks before applying; with `--quiet` it applies without asking.
+9. **K3s configuration patch**: Apply domain and related settings (write `/etc/hosts` and patch the cluster CoreDNS). When k3s was not installed by this tool (`--skip k3s`, external cluster), the tool asks before applying; with `--quiet` it applies without asking.
 
 ### Examples
 
