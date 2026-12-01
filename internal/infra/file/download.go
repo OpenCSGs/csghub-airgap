@@ -38,11 +38,12 @@ func DownloadFile(url, savePath string) error {
 	var lastErr error
 	for i := 0; i <= DefaultRetry; i++ {
 		if i > 0 {
-			log.Warnf("Download failed, retry attempt %d...", i)
+			log.Warnf("Download failed, retry attempt %d/%d for %s: %v", i, DefaultRetry, filepath.Base(savePath), lastErr)
 			time.Sleep(time.Duration(i) * 2 * time.Second) // exponential backoff
 		}
 
-		if err := downloadOnce(url, savePath, DefaultTimeout); err != nil {
+		reused, err := downloadOnce(url, savePath, DefaultTimeout)
+		if err != nil {
 			lastErr = err
 			continue
 		}
@@ -60,7 +61,11 @@ func DownloadFile(url, savePath string) error {
 			continue
 		}
 
-		log.Infof("File downloaded successfully: %s", savePath)
+		if reused {
+			log.Infof("File already available: %s", savePath)
+		} else {
+			log.Infof("File downloaded successfully: %s", savePath)
+		}
 		return nil
 	}
 
@@ -74,6 +79,25 @@ func DownloadFile(url, savePath string) error {
 // the file is deleted and re-downloaded from scratch (fresh, no resume) before
 // giving up.
 func DownloadFileWithChecksum(url, savePath, expected string) error {
+	if expected == "" {
+		return DownloadFile(url, savePath)
+	}
+
+	if _, err := os.Stat(savePath); err == nil {
+		actual, err := sha256Hex(savePath)
+		if err != nil {
+			return fmt.Errorf("failed to compute sha256 of %s: %v", savePath, err)
+		}
+		if actual == expected {
+			log.Infof("SHA-256 already verified, reusing %s", filepath.Base(savePath))
+			return nil
+		}
+		log.Warnf("SHA-256 mismatch for %s (expected %s, got %s); deleting local file", filepath.Base(savePath), expected, actual)
+		if err := os.Remove(savePath); err != nil {
+			return fmt.Errorf("failed to remove %s: %v", savePath, err)
+		}
+	}
+
 	for attempt := 0; ; attempt++ {
 		if err := DownloadFile(url, savePath); err != nil {
 			return err
@@ -111,10 +135,12 @@ func sha256Hex(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// downloadOnce performs a single download attempt
-func downloadOnce(url, savePath string, timeout int) error {
+// downloadOnce performs a single download attempt, reusing a complete local
+// file or resuming a partial one when the remote size can be determined.
+func downloadOnce(url, savePath string, timeout int) (bool, error) {
 	client := &http.Client{
 		Transport: &http.Transport{
+			DisableCompression: true,
 			DialContext: (&net.Dialer{
 				Timeout:   time.Duration(timeout) * time.Second,
 				KeepAlive: 30 * time.Second,
@@ -124,50 +150,62 @@ func downloadOnce(url, savePath string, timeout int) error {
 		},
 	}
 
-	// HEAD request to get file size
+	var localSize int64
+	if fi, err := os.Stat(savePath); err == nil {
+		localSize = fi.Size()
+	}
+
+	// HEAD gives the remote size used for reuse and resume. A failed HEAD must
+	// not fail the download; it only disables size checks for this attempt.
+	fileSize := int64(-1)
+	headFailed := false
 	headReq, err := http.NewRequest("HEAD", url, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	headResp, err := client.Do(headReq)
 	if err != nil {
-		return err
-	}
-	defer headResp.Body.Close()
-
-	if headResp.StatusCode != http.StatusOK {
-		return fmt.Errorf("HEAD request failed: %s", headResp.Status)
-	}
-
-	var fileSize int64 = -1
-	cl := headResp.Header.Get("Content-Length")
-	if cl != "" {
-		size, err := strconv.ParseInt(cl, 10, 64)
-		if err == nil {
-			fileSize = size
+		headFailed = true
+		log.Warnf("HEAD request for %s failed, size check skipped: %v", filepath.Base(savePath), err)
+	} else {
+		defer headResp.Body.Close()
+		if headResp.StatusCode != http.StatusOK {
+			headFailed = true
+			log.Warnf("HEAD request for %s returned %s, size check skipped", filepath.Base(savePath), headResp.Status)
+		} else if cl := headResp.Header.Get("Content-Length"); cl != "" {
+			if size, err := strconv.ParseInt(cl, 10, 64); err == nil {
+				fileSize = size
+			}
 		}
 	}
 
-	// Resume check
-	var startPos int64 = 0
-	if fi, err := os.Stat(savePath); err == nil && fi.Size() > 0 {
-		startPos = fi.Size()
-		if fileSize > 0 {
-			if startPos >= fileSize {
-				log.Infof("File already fully downloaded: %s (%d bytes)", filepath.Base(savePath), fileSize)
-				return nil
-			}
-			log.Infof("Partial file found, resuming from: %d/%d", startPos, fileSize)
+	if localSize > 0 && fileSize <= 0 {
+		if headFailed {
+			log.Warnf("Reusing existing file without size verification: %s", filepath.Base(savePath))
 		} else {
 			log.Infof("File exists and Content-Length not provided, skipping download: %s", filepath.Base(savePath))
-			return nil
+		}
+		return true, nil
+	}
+
+	var startPos int64 = 0
+	if fileSize > 0 {
+		switch {
+		case localSize == fileSize:
+			log.Infof("File already fully downloaded: %s (%d bytes)", filepath.Base(savePath), fileSize)
+			return true, nil
+		case localSize > fileSize:
+			log.Warnf("Local file %s is larger than remote (%d > %d bytes), re-downloading from scratch", filepath.Base(savePath), localSize, fileSize)
+		case localSize > 0:
+			startPos = localSize
+			log.Infof("Partial file found, resuming from: %d/%d", startPos, fileSize)
 		}
 	}
 
 	// GET request
 	getReq, err := http.NewRequest("GET", url, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if startPos > 0 {
 		getReq.Header.Set("Range", fmt.Sprintf("bytes=%d-", startPos))
@@ -175,12 +213,12 @@ func downloadOnce(url, savePath string, timeout int) error {
 
 	resp, err := client.Do(getReq)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
-		return fmt.Errorf("GET request failed: %s", resp.Status)
+		return false, fmt.Errorf("GET request failed: %s", resp.Status)
 	}
 
 	// If a Range was requested but the server ignored it (returned 200 with the
@@ -201,7 +239,7 @@ func downloadOnce(url, savePath string, timeout int) error {
 	}
 	f, err := os.OpenFile(savePath, flags, 0755)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer f.Close()
 
@@ -217,10 +255,15 @@ func downloadOnce(url, savePath string, timeout int) error {
 		log.Infof("Downloading %s...", filepath.Base(savePath))
 	}
 
-	_, err = io.Copy(writer, resp.Body)
+	n, err := io.Copy(writer, resp.Body)
 	if err != nil {
-		return fmt.Errorf("failed to write file: %v", err)
+		return false, fmt.Errorf("failed to write file: %v", err)
 	}
 
-	return nil
+	written := startPos + n
+	if fileSize > 0 && written != fileSize {
+		return false, fmt.Errorf("incomplete download: wrote %d of %d bytes", written, fileSize)
+	}
+
+	return false, nil
 }
