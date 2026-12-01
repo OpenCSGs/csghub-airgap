@@ -12,7 +12,7 @@ chart_version: "1.11.1"
 
 values:
   global:
-    imageRegistry: opencsg-registry.cn-beijing.cr.aliyuncs.com/opencsghq
+    imageRegistry: registry.opencsg.com/opencsghq
 
   persistence:
     backupTargetName: ""

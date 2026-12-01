@@ -11,7 +11,7 @@ import (
 )
 
 // mainImageItem is a list item representing a selectable main chart image
-// reference (e.g. opencsg-registry.cn-beijing.cr.aliyuncs.com/opencsghq/postgres:15.18).
+// reference (e.g. registry.opencsg.com/opencsghq/postgres:15.19).
 type mainImageItem struct {
 	Ref      string
 	Selected bool

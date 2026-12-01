@@ -13,10 +13,10 @@ chart_version: "0.19.0"
 values:
   nfd:
     image:
-      repository: opencsg-registry.cn-beijing.cr.aliyuncs.com/opencsghq/nfd/node-feature-discovery
+      repository: registry.opencsg.com/opencsghq/nfd/node-feature-discovery
 
   image:
-    repository: opencsg-registry.cn-beijing.cr.aliyuncs.com/opencsghq/nvidia/k8s-device-plugin
+    repository: registry.opencsg.com/opencsghq/nvidia/k8s-device-plugin
 
   gfd:
     enabled: true

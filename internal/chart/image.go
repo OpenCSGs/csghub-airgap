@@ -20,7 +20,7 @@ var (
 				Path:     "image.csi.*",
 				Template: "{{ if .registry }}{{ .registry }}/{{ else }}docker.io/{{ end }}{{ .repository }}:{{ .tag }}",
 				ReplaceFunc: func(img string) string {
-					return strings.Replace(img, "docker.io", "opencsg-registry.cn-beijing.cr.aliyuncs.com/opencsghq", 1)
+					return strings.Replace(img, "docker.io", "registry.opencsg.com/opencsghq", 1)
 				},
 			},
 			{
@@ -28,7 +28,7 @@ var (
 				Path:     "image.longhorn.*",
 				Template: "{{ if .registry }}{{ .registry }}/{{ else }}docker.io/{{ end }}{{ .repository }}:{{ .tag }}",
 				ReplaceFunc: func(img string) string {
-					return strings.Replace(img, "docker.io", "opencsg-registry.cn-beijing.cr.aliyuncs.com/opencsghq", 1)
+					return strings.Replace(img, "docker.io", "registry.opencsg.com/opencsghq", 1)
 				},
 			},
 		},
@@ -41,14 +41,8 @@ var (
 				Name:     "spec.registry.override",
 				Path:     "spec.registry.override.*",
 				Template: "{{ . }}",
-				ReplaceFunc: func(img string) string {
-					return strings.Replace(img, "gcr.io", "opencsg-registry.cn-beijing.cr.aliyuncs.com/opencsghq", 1)
-				},
 			},
 		},
-	}
-	imageList = []string{
-		"nginx:latest",
 	}
 )
 
@@ -100,9 +94,8 @@ func Image(spec *is.ChartSpec, runtimeImages []string, opts iu.ExtractOption, se
 	}
 
 	if !skipRuntime && len(runtimeImages) > 0 {
-		// Registry-complete the runtime refs before export (same as before).
 		for i, img := range runtimeImages {
-			runtimeImages[i] = imageRegComplete(img)
+			runtimeImages[i] = runtimeImageRef(img)
 		}
 		imageSpec := &is.ImageSpec{
 			Images:       runtimeImages,
@@ -119,9 +112,9 @@ func Image(spec *is.ChartSpec, runtimeImages []string, opts iu.ExtractOption, se
 }
 
 // ExtractMainImages renders the chart and returns the full set of main
-// images it declares (chart images + static imageList + extra_images, all
-// registry-completed). Runtime images are NOT included. Used by the
-// image-only mode to build the main image selection TUI.
+// images it declares (chart images + extra_images, all registry-completed,
+// plus runtime-injected images). Used by the image-only mode to build the
+// main image selection TUI.
 func ExtractMainImages(spec *is.ChartSpec, opts iu.ExtractOption) ([]string, error) {
 	manifest, err := Template(spec)
 	if err != nil {
@@ -144,15 +137,16 @@ func ExtractMainImages(spec *is.ChartSpec, opts iu.ExtractOption) ([]string, err
 
 	rawImages := iu.ExtractAllImages(manifest, yamlResource, opts)
 	var images []string
-	for _, img := range rawImages {
-		images = append(images, imageRegComplete(img))
-	}
-
-	// static images (csghub only)
-	if spec.RepoName == "csghub" {
-		for _, img := range imageList {
-			images = append(images, imageRegComplete(img))
+	seen := make(map[string]struct{})
+	add := func(img string) {
+		if _, ok := seen[img]; ok {
+			return
 		}
+		seen[img] = struct{}{}
+		images = append(images, img)
+	}
+	for _, img := range rawImages {
+		add(imageRegComplete(img))
 	}
 
 	// extra_images declared in the chart manifest are bundled regardless of
@@ -161,15 +155,30 @@ func ExtractMainImages(spec *is.ChartSpec, opts iu.ExtractOption) ([]string, err
 	if len(spec.ExtraImages) > 0 {
 		log.Debugf("Including %d extra images from chart manifest", len(spec.ExtraImages))
 		for _, img := range spec.ExtraImages {
-			images = append(images, imageRegComplete(img))
+			add(imageRegComplete(img))
 		}
+	}
+
+	for _, img := range iu.ExtractEmbedded(manifest) {
+		add(runtimeImageRef(img))
 	}
 
 	return images, nil
 }
 
+// runtimeImageRef keeps an existing registry untouched and defaults bare refs
+// to docker.io. Runtime-injected images must keep the name the app requests at
+// run time, unlike pod spec images which are rewritten to the mirror.
+func runtimeImageRef(img string) string {
+	first := strings.SplitN(img, "/", 2)[0]
+	if first == "localhost" || strings.Contains(first, ".") || strings.Contains(first, ":") {
+		return img
+	}
+	return "docker.io/" + img
+}
+
 func imageRegComplete(img string) string {
-	regPrefix := "opencsg-registry.cn-beijing.cr.aliyuncs.com"
+	regPrefix := "registry.opencsg.com"
 	fullPrefix := regPrefix + "/opencsghq/"
 
 	// Remove double registry prefix: regPrefix/opencsghq/regPrefix/... -> regPrefix/opencsghq/...

@@ -8,14 +8,14 @@ repo_name: csghub
 repo_url: https://charts.opencsg.com/csghub/
 
 chart_name: csghub
-chart_version: ""
+chart_version: "2.7.1"
 
 values:
   global:
     edition: ee
     image:
-      registry: opencsg-registry.cn-beijing.cr.aliyuncs.com
-    imageRegistry: opencsg-registry.cn-beijing.cr.aliyuncs.com/opencsghq
+      registry: registry.opencsg.com
+    imageRegistry: registry.opencsg.com/opencsghq
     gateway:
       external:
         domain: csghub.example.com

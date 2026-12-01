@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"text/template"
+	"unicode"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -22,6 +23,8 @@ type ExtractOption struct {
 	FromKind   string
 	Rules      []ExtractRule
 }
+
+var imgRegex2 = regexp.MustCompile(`^[a-zA-Z0-9.-]+(:[0-9]+)?/[a-zA-Z0-9_\-./]+(:[a-zA-Z0-9_\-.]+|@sha256:[a-f0-9]{64})$`)
 
 // ExtractAllImages Merge chart images + values images, remove duplicates
 func ExtractAllImages(manifest string, values []string, opt ExtractOption) []string {
@@ -102,7 +105,6 @@ func ExtractImagesFromGeneric(values map[string]interface{}, rules []ExtractRule
 // Extract all images from Manifests
 func Extract(manifest string) []string {
 	imgRegex1 := `image:\s*["']?([a-zA-Z0-9./:-]+(?:@[a-f0-9]+)?)["']?`
-	imgRegex2 := regexp.MustCompile(`^[a-zA-Z0-9.-]+(:[0-9]+)?/[a-zA-Z0-9_\-./]+(:[a-zA-Z0-9_\-.]+|@sha256:[a-f0-9]{64})$`)
 
 	imageSet := make(map[string]struct{})
 	for _, img := range ExtractByRegex(manifest, imgRegex1) {
@@ -117,6 +119,43 @@ func Extract(manifest string) []string {
 	}
 
 	return images
+}
+
+// ExtractEmbedded extracts image refs embedded in string values, such as TOML
+// `image = "..."` lines and `*_IMAGE: "..."` env entries. These refs never
+// appear as pod image fields, so the YAML regex cannot see them.
+func ExtractEmbedded(manifest string) []string {
+	patterns := []string{
+		`(?m)^\s*image\s*=\s*"([^"]+)"`,
+		`(?m)^\s*-\s*image\s*:\s*"?([^\s"']+)"?\s*$`,
+		`(?m)^\s*[A-Za-z0-9_]*IMAGE[A-Za-z0-9_]*:\s*"?([^\s"']+)"?\s*$`,
+	}
+
+	seen := make(map[string]struct{})
+	var images []string
+	for _, pattern := range patterns {
+		for _, img := range ExtractByRegex(manifest, pattern) {
+			if !looksLikeImageRef(img) {
+				continue
+			}
+			if _, ok := seen[img]; ok {
+				continue
+			}
+			seen[img] = struct{}{}
+			images = append(images, img)
+		}
+	}
+
+	return images
+}
+
+// looksLikeImageRef reports whether v resembles a container image reference
+// rather than a URL, version string, or policy keyword.
+func looksLikeImageRef(v string) bool {
+	if strings.Contains(v, "://") || strings.IndexFunc(v, unicode.IsSpace) != -1 {
+		return false
+	}
+	return strings.Contains(v, "/") || strings.Contains(v, ":")
 }
 
 // ExtractByRegex extracts all unique matches from the given manifest string

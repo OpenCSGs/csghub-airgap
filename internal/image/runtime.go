@@ -204,6 +204,7 @@ func extractCategory(path string) string {
 
 func parseConfigData(category string, data []byte, computeFilter []string) []RuntimeImageInfo {
 	var obj struct {
+		Image        string `json:"image"`
 		EngineName   string `json:"engine_name"`
 		EngineImages []struct {
 			Image       string `json:"image"`
@@ -233,6 +234,13 @@ func parseConfigData(category string, data []byte, computeFilter []string) []Run
 			Image:       ei.Image,
 			EngineVer:   ei.EngineVer,
 			DriverVer:   ei.DriverVer,
+		})
+	}
+	if obj.Image != "" {
+		result = append(result, RuntimeImageInfo{
+			Category:   category,
+			EngineName: obj.EngineName,
+			Image:      obj.Image,
 		})
 	}
 	return result
